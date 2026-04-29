@@ -1,0 +1,38 @@
+# --- Python / Backend ---
+.venv/
+env/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Node / Frontend (web/) ---
+web/node_modules/
+web/dist/
+web/dist-ssr/
+web/*.local
+
+# --- Testing / Tooling ---
+web/test-results/
+web/playwright-report/
+web/blob-report/
+.eslintcache
+
+# --- OS / IDE ---
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# --- Local Assets / Large Files ---
+# Since you're working with video processing, ignore local media
+*.mp4
+*.avi
+*.mov
+*.mkv
+exports/
