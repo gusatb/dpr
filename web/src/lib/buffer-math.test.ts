@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mseSeekTimeFromDelay, seekTimeForDelay, timeRangeToChunkIndexRange } from '@/lib/buffer-math'
+import {
+  dvrOffsetFromUiDelay,
+  mseSeekTimeFromDelay,
+  seekTimeForDelay,
+  timeRangeToChunkIndexRange,
+} from '@/lib/buffer-math'
 import { CHUNK_TIMESLICE_SEC } from '@/hooks/chunk-constants'
 
 describe('timeRangeToChunkIndexRange', () => {
@@ -36,6 +41,15 @@ describe('seekTimeForDelay', () => {
     expect(seekTimeForDelay(0, Number.POSITIVE_INFINITY)).toBe(0)
     expect(seekTimeForDelay(0, Number.NaN)).toBe(0)
     expect(seekTimeForDelay(Number.NaN, 10)).toBe(0)
+  })
+})
+
+describe('dvrOffsetFromUiDelay', () => {
+  it('maps UI delay to MSE offset behind live edge', () => {
+    expect(dvrOffsetFromUiDelay(0)).toBe(0)
+    expect(dvrOffsetFromUiDelay(0.5)).toBe(0)
+    expect(dvrOffsetFromUiDelay(2)).toBeCloseTo(1.5, 4)
+    expect(dvrOffsetFromUiDelay(3)).toBeCloseTo(2.5, 4)
   })
 })
 

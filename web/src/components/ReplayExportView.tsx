@@ -5,6 +5,7 @@ import { VideoSurface } from '@/components/VideoSurface'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { exportBufferTimeRange } from '@/lib/ffmpeg/export-clip'
+import { approxBufferDurationSec } from '@/lib/buffer-math'
 import { Loader2 } from 'lucide-react'
 import type { BufferChunk } from '@/hooks/types'
 
@@ -28,10 +29,14 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   const [err, setErr] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [log, setLog] = useState<string | null>(null)
+  const fallbackDur = approxBufferDurationSec(frozenChunks.length)
+  const sliderDur = Number.isFinite(dur) && dur > 0 ? dur : fallbackDur
+  const clampedStart = sliderDur > 0 ? Math.min(sliderDur, Math.max(0, start)) : 0
+  const clampedEnd = sliderDur > 0 ? Math.min(sliderDur, Math.max(clampedStart, end > 0 ? end : sliderDur)) : 0
 
   const onMeta = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     const d = e.currentTarget.duration
-    if (!d || isNaN(d) || d <= 0) return
+    if (!Number.isFinite(d) || d <= 0) return
     setDur(d)
     setStart(0)
     setEnd(d)
@@ -42,32 +47,43 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
     const v = vRef.current
     if (!v || !playing) return
     const tick = () => {
-      if (v.currentTime >= end - 0.04) {
-        v.currentTime = start
+      if (v.currentTime >= clampedEnd - 0.04) {
+        v.currentTime = clampedStart
       }
     }
     v.addEventListener('timeupdate', tick)
     return () => v.removeEventListener('timeupdate', tick)
-  }, [playing, start, end, url])
+  }, [playing, clampedStart, clampedEnd, url])
 
   const onRange = useCallback(
     (n: number[]) => {
-      const a = n[0]!
-      const b = n[1]!
-      const p = prevR.current
+      const a = n[0]
+      const b = n[1]
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return
       const s = Math.min(a, b)
       const t = Math.max(a, b)
-      const v = vRef.current
-      if (v) {
-        if (s !== p[0]) v.currentTime = s
-        else if (t !== p[1]) v.currentTime = t
-      }
       setStart(s)
       setEnd(t)
-      prevR.current = [s, t]
     },
     [setStart, setEnd],
   )
+
+  const onRangeCommit = useCallback((n: number[]) => {
+    const a = n[0]
+    const b = n[1]
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(sliderDur) || sliderDur <= 0) return
+    const s = Math.min(sliderDur, Math.max(0, Math.min(a, b)))
+    const t = Math.min(sliderDur, Math.max(0, Math.max(a, b)))
+    const p = prevR.current
+    const v = vRef.current
+    if (v) {
+      const target = s !== p[0] ? s : t !== p[1] ? t : null
+      if (target !== null && Number.isFinite(target) && target >= 0) {
+        v.currentTime = target
+      }
+    }
+    prevR.current = [s, t]
+  }, [sliderDur])
 
   const togglePlay = () => {
     const v = vRef.current
@@ -77,7 +93,7 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
       setPlaying(false)
       return
     }
-    v.currentTime = start
+    if (Number.isFinite(clampedStart) && clampedStart >= 0) v.currentTime = clampedStart
     const p = v.play()
     if (p && typeof p.then === 'function') {
       p.then(() => setPlaying(true)).catch(() => {})
@@ -92,7 +108,7 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
     setLog('Loading ffmpeg…')
     setExporting(true)
     try {
-      const o = await exportBufferTimeRange(frozenChunks, start, end, sourceMime, (m) => {
+      const o = await exportBufferTimeRange(frozenChunks, clampedStart, clampedEnd, sourceMime, (m) => {
         if (m.includes('Error') || m.includes('error')) {
           setLog(m.slice(0, 120))
         }
@@ -111,13 +127,22 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   }
 
   if (!url) {
-    return <p className="p-6 text-sm text-zinc-500">No buffer snapshot yet. Record for a few seconds, then return here.</p>
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6 sm:p-10">
+        <div className="dpr-card max-w-md px-8 py-10 text-center">
+          <p className="text-sm font-medium text-zinc-200">No snapshot yet</p>
+          <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+            Record in Live mode for a few seconds, then open Replay again to trim and export.
+          </p>
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 p-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:p-4">
       <div className="min-h-0 w-full max-w-6xl flex-1 self-center" style={{ aspectRatio: '16/9' }}>
-        <div className="h-full w-full max-h-[min(78svh,900px)] overflow-hidden rounded-lg border border-zinc-800/50 bg-zinc-950/80">
+        <div className="dpr-card h-full w-full max-h-[min(78svh,900px)] overflow-hidden border-white/[0.08] bg-zinc-950/60">
           <VideoSurface
             src={url}
             onLoadedMetadata={onMeta}
@@ -130,33 +155,50 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
           />
         </div>
       </div>
-      {dur > 0 && (
-        <div className="mx-auto w-full max-w-xl space-y-2">
-          <div className="flex items-center justify-between text-xs text-zinc-500">
-            <Label>Trim (buffer)</Label>
-            <span>
-              {start.toFixed(2)}s – {end.toFixed(2)}s (Δ {(end - start).toFixed(2)}s)
+      {sliderDur > 0 && (
+        <div className="dpr-card mx-auto w-full max-w-xl space-y-3 px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <Label className="text-zinc-400">Trim range</Label>
+            <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+              {clampedStart.toFixed(2)}s – {clampedEnd.toFixed(2)}s · Δ {(clampedEnd - clampedStart).toFixed(2)}s
             </span>
           </div>
           <RangeSlider
-            className="py-1"
+            className="py-1.5"
             min={0}
-            max={dur}
+            max={sliderDur}
             step={0.05}
-            value={[start, end]}
+            value={[clampedStart, clampedEnd]}
             onValueChange={onRange}
+            onValueCommit={onRangeCommit}
             aria-label="In and out points"
           />
         </div>
       )}
-      {err && <p className="text-center text-sm text-red-400/90">{err}</p>}
+      {err && (
+        <p className="mx-auto max-w-xl rounded-xl border border-red-500/25 bg-red-950/40 px-4 py-3 text-center text-sm text-red-200/90">
+          {err}
+        </p>
+      )}
       {log && <p className="text-center text-xs text-zinc-500">{log}</p>}
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button type="button" variant="muted" onClick={togglePlay} disabled={dur <= 0 || exporting}>
+      <div className="flex flex-wrap items-center justify-center gap-2 pb-2">
+        <Button
+          type="button"
+          variant="muted"
+          className="min-w-[8.5rem] border border-white/5"
+          onClick={togglePlay}
+          disabled={sliderDur <= 0 || exporting}
+        >
           {playing ? 'Pause' : 'Play range'}
         </Button>
-        <Button type="button" onClick={save} disabled={exporting || dur <= 0 || end - start < 0.05}>
-          {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Save file
+        <Button
+          type="button"
+          className="min-w-[8.5rem] shadow-lg shadow-emerald-900/20"
+          onClick={save}
+          disabled={exporting || sliderDur <= 0 || clampedEnd - clampedStart < 0.05}
+        >
+          {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          Export clip
         </Button>
       </div>
     </div>

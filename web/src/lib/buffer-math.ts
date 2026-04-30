@@ -1,5 +1,14 @@
 import { CHUNK_TIMESLICE_SEC } from '@/hooks/chunk-constants'
 
+/** UI delay uses 0.5s steps; at/above this value the cell uses MSE timing (below = media direct when visible). */
+export const UI_DVR_BASELINE_SEC = 0.5
+
+/** Extra MSE seek behind live edge: UI 0.5s → 0, UI 1s → 0.5s, … */
+export function dvrOffsetFromUiDelay(uiDelaySec: number) {
+  if (!Number.isFinite(uiDelaySec)) return 0
+  return Math.max(0, uiDelaySec - UI_DVR_BASELINE_SEC)
+}
+
 /**
  * Map wall-clock time within the buffer (0 = start of window, t = end) to blob index range
  * for export or stitching. Chunks are assumed to be `timeslice` seconds apart (e.g. 0.5s) — this

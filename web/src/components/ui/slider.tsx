@@ -30,11 +30,11 @@ const RangeSlider = React.forwardRef<
     className={cn('relative flex w-full touch-none select-none items-center', className)}
     {...p}
   >
-    <Radix.Track className="relative h-1.5 w-full grow cursor-pointer overflow-hidden rounded-full bg-zinc-800">
-      <Radix.Range className="absolute h-full bg-emerald-500/50" />
+    <Radix.Track className="relative h-2 w-full grow cursor-pointer overflow-hidden rounded-full bg-zinc-800/90 ring-1 ring-inset ring-black/40">
+      <Radix.Range className="absolute h-full bg-gradient-to-r from-emerald-600/70 to-cyan-500/50" />
     </Radix.Track>
-    <Radix.Thumb className="block h-4 w-4 cursor-grab rounded-full border-2 border-emerald-500/60 bg-zinc-900" />
-    <Radix.Thumb className="block h-4 w-4 cursor-grab rounded-full border-2 border-zinc-200 bg-zinc-900" />
+    <Radix.Thumb className="block h-4 w-4 cursor-grab rounded-full border-2 border-emerald-400/70 bg-zinc-950 shadow-md shadow-black/40 ring-1 ring-white/10 transition-transform hover:scale-105 active:scale-95" />
+    <Radix.Thumb className="block h-4 w-4 cursor-grab rounded-full border-2 border-cyan-300/60 bg-zinc-950 shadow-md shadow-black/40 ring-1 ring-white/10 transition-transform hover:scale-105 active:scale-95" />
   </Radix.Root>
 ))
 RangeSlider.displayName = 'RangeSlider'

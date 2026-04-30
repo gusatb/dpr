@@ -14,7 +14,7 @@ const Overlay = React.forwardRef<
 >(({ className, ...p }, ref) => (
   <Dialog.Overlay
     ref={ref}
-    className={cn('fixed inset-0 z-50 bg-black/70 data-[state=open]:animate-in', className)}
+    className={cn('fixed inset-0 z-50 bg-black/75 backdrop-blur-sm data-[state=open]:animate-in', className)}
     {...p}
   />
 ))
@@ -29,7 +29,7 @@ const Content = React.forwardRef<
     <Dialog.Content
       ref={ref}
       className={cn(
-        'fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl duration-200',
+        'fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-white/[0.08] bg-zinc-950/95 p-6 shadow-2xl shadow-black/50 ring-1 ring-black/40 backdrop-blur-xl duration-200',
         className,
       )}
       {...p}

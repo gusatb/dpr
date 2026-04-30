@@ -12,6 +12,7 @@ describe('LiveAnalysisView layout', () => {
     const { container } = render(
       <LiveAnalysisView
         mseVideoSrc={[null, null, null, null]}
+        localStream={null}
         getMseLiveEdgeSec={() => 0}
         getMseBufferedStartSec={() => 0}
         reportMseMinCurrentTime={() => {}}
