@@ -25,22 +25,30 @@ export class MseWebmPipeline {
     return this.objectUrl
   }
 
-  getLiveEdgeSec(): number {
+  /**
+   * `SourceBuffer.buffered` throws once the MediaSource closes (decode error, element detached), so every
+   * read goes through here; callers run inside React effects and must never throw.
+   */
+  private bufferedRanges(): TimeRanges | null {
     const sb = this.sourceBuffer
-    if (!sb) return 0
-    if (this.mediaSource.readyState === 'ended') {
-      for (let i = 0; i < sb.buffered.length; i += 1) {
-        if (i === sb.buffered.length - 1) return sb.buffered.end(i)
-      }
+    if (!sb || this.mediaSource.readyState === 'closed') return null
+    try {
+      return sb.buffered
+    } catch {
+      return null
     }
-    if (sb.buffered.length === 0) return 0
-    return sb.buffered.end(sb.buffered.length - 1)
+  }
+
+  getLiveEdgeSec(): number {
+    const b = this.bufferedRanges()
+    if (!b || b.length === 0) return 0
+    return b.end(b.length - 1)
   }
 
   getBufferedStartSec(): number {
-    const sb = this.sourceBuffer
-    if (!sb || sb.buffered.length === 0) return 0
-    return sb.buffered.start(0)
+    const b = this.bufferedRanges()
+    if (!b || b.length === 0) return 0
+    return b.start(0)
   }
 
   /**
@@ -142,9 +150,9 @@ export class MseWebmPipeline {
     if (!sb) return
     if (this.mediaSource.readyState !== 'open' || this.isEnded) return
     if (sb.updating) return
-    if (sb.buffered.length === 0) return
+    const a = this.bufferedRanges()
+    if (!a || a.length === 0) return
 
-    const a = sb.buffered
     const start0 = a.start(0)
     const end0 = a.end(0)
     const dur = end0 - start0
