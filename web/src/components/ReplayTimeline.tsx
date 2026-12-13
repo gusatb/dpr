@@ -5,6 +5,7 @@ import {
   zoomedTimelineWindow,
 } from '@/lib/replay-timeline-view'
 import { useReplayFilmstrip } from '@/hooks/useReplayFilmstrip'
+import { filmstripTilesForView } from '@/lib/replay-filmstrip'
 
 type DragKind = 'in' | 'out' | 'playhead' | 'pan' | null
 
@@ -112,12 +113,13 @@ export function ReplayTimeline({
   const outPct = timeToTimelinePercent(rangeEnd, viewStart, viewEnd)
   const playPct = timeToTimelinePercent(currentTime, viewStart, viewEnd)
 
-  const thumbTimes =
-    frames && duration > 0
-      ? frames.map((_, i) =>
-          frames.length <= 1 ? duration / 2 : (duration * i) / (frames.length - 1),
-        )
-      : []
+  const filmstripTiles = useMemo(
+    () =>
+      frames?.length
+        ? filmstripTilesForView(viewStart, viewEnd, duration, frames)
+        : [],
+    [duration, frames, viewEnd, viewStart],
+  )
 
   return (
     <div className="space-y-2">
@@ -136,27 +138,17 @@ export function ReplayTimeline({
         aria-valuemax={viewEnd}
         aria-valuenow={currentTime}
       >
-        <div className="absolute inset-0 flex">
-          {frames?.map((src, i) => {
-            const t = thumbTimes[i] ?? 0
-            if (t < viewStart - 0.01 || t > viewEnd + 0.01) return null
-            const left = timeToTimelinePercent(t, viewStart, viewEnd)
-            const nextT = thumbTimes[i + 1]
-            const w =
-              i < thumbTimes.length - 1 && nextT !== undefined
-                ? timeToTimelinePercent(nextT, viewStart, viewEnd) - left
-                : 100 - left
-            return (
-              <img
-                key={i}
-                src={src}
-                alt=""
-                className="absolute top-0 h-full object-cover opacity-90"
-                style={{ left: `${left}%`, width: `${Math.max(w, 4)}%` }}
-                draggable={false}
-              />
-            )
-          })}
+        <div className="absolute inset-0">
+          {filmstripTiles.map((tile, i) => (
+            <img
+              key={i}
+              src={tile.src}
+              alt=""
+              className="absolute top-0 h-full object-cover opacity-90"
+              style={{ left: `${tile.leftPct}%`, width: `${tile.widthPct}%` }}
+              draggable={false}
+            />
+          ))}
         </div>
 
         {!frames?.length && (

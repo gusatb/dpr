@@ -98,6 +98,7 @@ export default function App() {
                 getMseLiveEdgeSec={buffer.getMseLiveEdgeSec}
                 getMseBufferedStartSec={buffer.getMseBufferedStartSec}
                 reportMseMinCurrentTime={buffer.reportMseMinCurrentTime}
+                bufferDurationSecApprox={buffer.bufferDurationSecApprox}
                 muteAllAudio={appMode === 'replay'}
               />
             </div>

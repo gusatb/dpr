@@ -5,7 +5,6 @@ import { UI_DVR_BASELINE_SEC } from '@/lib/buffer-math'
 import { VideoSurface } from '@/components/VideoSurface'
 import { cn } from '@/lib/utils'
 
-const DELAY_MAX = 15
 const DELAY_STEP = 0.5
 
 type Cell = {
@@ -21,6 +20,7 @@ type Cell = {
   /** When true, both surfaces stay muted (hidden keep-alive live tree). */
   forceMuteAudio?: boolean
   onPlayhead: (i: 0 | 1 | 2 | 3, sec: number) => void
+  maxDelaySec: number
 }
 
 /**
@@ -38,6 +38,7 @@ export function LiveGridCell({
   audioUnmuted,
   forceMuteAudio = false,
   onPlayhead,
+  maxDelaySec,
 }: Cell) {
   const cellDelaysSec = useUiStore((s) => s.cellDelaysSec)
   const delaySec = cellDelaysSec[index] ?? 0
@@ -93,7 +94,7 @@ export function LiveGridCell({
         !showInLayout &&
           'pointer-events-none fixed left-0 top-0 h-[2px] w-[2px] overflow-hidden opacity-[0.02]',
         showInLayout &&
-          layout === '1x2' &&
+          (layout === '1x1' || layout === '1x2') &&
           'flex min-h-0 min-w-0 w-full flex-1 flex-col',
         showInLayout &&
           layout === '2x2' &&
@@ -105,7 +106,7 @@ export function LiveGridCell({
         className={cn(
           'relative w-full min-h-0 overflow-hidden bg-zinc-950/90',
           showInLayout &&
-            layout === '1x2' &&
+            (layout === '1x1' || layout === '1x2') &&
             'dpr-card flex min-h-0 w-full flex-1 items-center justify-center border-white/[0.08] bg-zinc-950/60',
           showInLayout &&
             layout === '2x2' &&
@@ -117,6 +118,9 @@ export function LiveGridCell({
           className={cn(
             'relative min-h-0 w-full max-w-full overflow-hidden',
             showInLayout && 'aspect-video',
+            showInLayout &&
+              layout === '1x1' &&
+              'max-h-[min(calc(100svh-10rem),1080px)]',
             showInLayout &&
               layout === '1x2' &&
               'max-h-[min(48svh,640px)] md:max-h-[min(calc(100svh-10rem),1080px)]',
@@ -141,18 +145,24 @@ export function LiveGridCell({
                 type="number"
                 className="dpr-input h-9 w-28 min-w-0 px-3 text-right text-sm tabular-nums"
                 min={0}
-                max={DELAY_MAX}
+                max={maxDelaySec}
                 step={DELAY_STEP}
                 value={delaySec}
                 onChange={(e) => {
                   if (e.target.value === '') return
                   const raw = e.target.valueAsNumber
-                  if (Number.isFinite(raw)) setDelay(index, raw)
+                  if (Number.isFinite(raw)) setDelay(index, raw, maxDelaySec)
+                }}
+                onBlur={(e) => {
+                  const raw = e.target.valueAsNumber
+                  if (Number.isFinite(raw)) setDelay(index, raw, maxDelaySec)
                 }}
                 inputMode="decimal"
-                aria-label={`Delay in seconds, cell ${index + 1}`}
+                aria-label={`Delay in seconds, cell ${index + 1}, max ${maxDelaySec}`}
               />
-              <span className="shrink-0 text-zinc-500">s</span>
+              <span className="shrink-0 text-zinc-500" title={`Max ${maxDelaySec}s`}>
+                / {maxDelaySec}s
+              </span>
             </div>
           </div>
         </div>

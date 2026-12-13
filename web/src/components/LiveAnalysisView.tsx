@@ -3,8 +3,9 @@ import { useUiStore, type LiveLayout } from '@/store/uiStore'
 import { cn } from '@/lib/utils'
 import { LiveGridCell } from '@/components/LiveGridCell'
 import { Button } from '@/components/ui/button'
-import { Columns2, LayoutGrid } from 'lucide-react'
-import { dvrOffsetFromUiDelay, mseSeekTimeFromDelay } from '@/lib/buffer-math'
+import { Columns2, LayoutGrid, Square } from 'lucide-react'
+import { dvrOffsetFromUiDelay, mseSeekTimeFromDelay, UI_DVR_BASELINE_SEC } from '@/lib/buffer-math'
+import { isCellVisibleInLayout } from '@/lib/live-layout'
 import type { MseVideoSrcTuple } from '@/hooks/useVideoBuffer'
 
 const INDICES: (0 | 1 | 2 | 3)[] = [0, 1, 2, 3]
@@ -45,6 +46,8 @@ type Props = {
   getMseLiveEdgeSec: () => number
   getMseBufferedStartSec: () => number
   reportMseMinCurrentTime: (sec: number) => void
+  /** Approximate seconds currently in the rolling buffer (chunk count × timeslice). */
+  bufferDurationSecApprox: number
   /** When live UI is kept mounted but hidden (e.g. replay mode), mute every cell so audio is not doubled. */
   muteAllAudio?: boolean
 }
@@ -55,6 +58,7 @@ export function LiveAnalysisView({
   getMseLiveEdgeSec,
   getMseBufferedStartSec,
   reportMseMinCurrentTime,
+  bufferDurationSecApprox,
   muteAllAudio = false,
 }: Props) {
   const mseSlot0 = mseVideoSrc[0]
@@ -64,6 +68,7 @@ export function LiveAnalysisView({
 
   const liveLayout = useUiStore((s) => s.liveLayout)
   const setLiveLayout = useUiStore((s) => s.setLiveLayout)
+  const setCellDelay = useUiStore((s) => s.setCellDelay)
   const cellDelays = useUiStore((s) => s.cellDelaysSec)
   const d0 = cellDelays[0] ?? 0
   const d1 = cellDelays[1] ?? 0
@@ -124,7 +129,21 @@ export function LiveAnalysisView({
     [reportMseMinCurrentTime],
   )
 
-  const visible = (i: 0 | 1 | 2 | 3) => (liveLayout === '1x2' ? i < 2 : true)
+  const mseBufferedSpan = Math.max(0, getMseLiveEdgeSec() - getMseBufferedStartSec())
+  const delayCapSec =
+    mseBufferedSpan > 0.1
+      ? Math.min(bufferDurationSecApprox, mseBufferedSpan + UI_DVR_BASELINE_SEC)
+      : bufferDurationSecApprox
+  const maxDelaySec = Math.floor(Math.max(0, delayCapSec) * 2) / 2
+
+  useEffect(() => {
+    const delays = useUiStore.getState().cellDelaysSec
+    delays.forEach((d, i) => {
+      if (d > maxDelaySec) setCellDelay(i as 0 | 1 | 2 | 3, maxDelaySec, maxDelaySec)
+    })
+  }, [maxDelaySec, setCellDelay])
+
+  const visible = (i: 0 | 1 | 2 | 3) => isCellVisibleInLayout(i, liveLayout)
 
   const withDel = [0, 1, 2, 3]
     .map((i) => i as 0 | 1 | 2 | 3)
@@ -142,6 +161,20 @@ export function LiveAnalysisView({
           role="group"
           aria-label="Layout"
         >
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setLiveLayout('1x1')}
+            className={cn(
+              'h-9 gap-2 rounded-lg px-3 text-xs font-medium',
+              liveLayout === '1x1' && 'bg-zinc-800/90 text-white shadow-sm ring-1 ring-white/10',
+            )}
+            aria-pressed={liveLayout === '1x1'}
+          >
+            <Square className="h-4 w-4" aria-hidden />
+            1×1
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -176,6 +209,8 @@ export function LiveAnalysisView({
       <div
         className={cn(
           'flex w-full min-h-0 flex-1 flex-col items-stretch gap-3',
+          liveLayout === '1x1' &&
+            'min-h-0 max-h-[min(calc(100svh-8rem),1200px)] flex-1 items-stretch justify-stretch',
           liveLayout === '1x2' &&
             'min-h-0 max-h-[min(calc(100svh-8rem),1200px)] justify-stretch md:flex-row md:items-stretch',
           liveLayout === '2x2' &&
@@ -194,6 +229,7 @@ export function LiveAnalysisView({
             forceMuteAudio={muteAllAudio}
             onPlayhead={onPlayhead}
             layout={liveLayout as LiveLayout}
+            maxDelaySec={maxDelaySec}
           />
         ))}
       </div>
