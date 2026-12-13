@@ -9,4 +9,10 @@ export type BufferChunk = {
   tReceived: number
   /** Only set if this chunk is tied to a persistent object URL (must be revoked on discard). */
   objectUrl?: string
+  /** True for the recorder's first fragment, which carries the WebM header. */
+  hasHeader?: boolean
+  /** Byte offset of the first Cluster that starts inside this fragment, or -1. */
+  clusterOffset?: number
+  /** Absolute timecode (s) of that Cluster. */
+  clusterTimeSec?: number
 }

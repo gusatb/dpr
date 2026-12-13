@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils'
 import { ShieldAlert, Loader2 } from 'lucide-react'
 import type { BufferChunk } from '@/hooks/types'
 
+const EMPTY_CHUNKS: BufferChunk[] = []
+
 /**
  * Coordinates the two “modes”:
  * - **Live** — four `MediaSource` decoders; delay = per-cell `currentTime` at `liveEdge − D`. Chunks are still kept for export.
@@ -19,7 +21,7 @@ export default function App() {
   const buffer = useVideoBuffer()
   const appMode = useUiStore((s) => s.appMode)
   const setAppMode = useUiStore((s) => s.setAppMode)
-  const [snap, setSnap] = useState<BufferChunk[] | null>(null)
+  const [snap, setSnap] = useState<{ chunks: BufferChunk[]; init: Blob | null } | null>(null)
   const [replayKey, setReplayKey] = useState(0)
 
   const goLive = () => {
@@ -30,7 +32,7 @@ export default function App() {
 
   const goReplay = () => {
     buffer.setRecordingPaused(true)
-    setSnap([...buffer.chunks])
+    setSnap({ chunks: [...buffer.chunks], init: buffer.initSegment })
     setReplayKey((k) => k + 1)
     setAppMode('replay')
   }
@@ -105,7 +107,8 @@ export default function App() {
               <div className="flex min-h-0 flex-1 flex-col">
                 <ReplayExportView
                   key={replayKey}
-                  frozenChunks={snap ?? []}
+                  frozenChunks={snap?.chunks ?? EMPTY_CHUNKS}
+                  initSegment={snap?.init ?? null}
                   sourceMime={buffer.effectiveMime}
                 />
               </div>

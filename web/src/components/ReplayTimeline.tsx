@@ -11,6 +11,8 @@ type DragKind = 'in' | 'out' | 'playhead' | 'pan' | null
 
 type Props = {
   url: string | null
+  /** Media time of the first frame; every other time prop is relative to it. */
+  mediaStartSec: number
   duration: number
   rangeStart: number
   rangeEnd: number
@@ -22,6 +24,7 @@ type Props = {
 
 export function ReplayTimeline({
   url,
+  mediaStartSec,
   duration,
   rangeStart,
   rangeEnd,
@@ -33,15 +36,13 @@ export function ReplayTimeline({
   const trackRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragKind>(null)
   const pendingRange = useRef({ start: rangeStart, end: rangeEnd })
-  const [zoomAnchor, setZoomAnchor] = useState({ start: rangeStart, end: rangeEnd })
+  const [committedAnchor, setZoomAnchor] = useState({ start: rangeStart, end: rangeEnd, duration })
+  const zoomAnchor =
+    committedAnchor.duration === duration ? committedAnchor : { start: rangeStart, end: rangeEnd }
 
   useEffect(() => {
     pendingRange.current = { start: rangeStart, end: rangeEnd }
   }, [rangeStart, rangeEnd])
-
-  useEffect(() => {
-    setZoomAnchor({ start: rangeStart, end: rangeEnd })
-  }, [duration])
 
   const selectingTrim = drag === 'in' || drag === 'out'
   const { viewStart, viewEnd } = useMemo(
@@ -57,7 +58,7 @@ export function ReplayTimeline({
     [duration, rangeEnd, rangeStart, selectingTrim, zoomAnchor.end, zoomAnchor.start],
   )
 
-  const { frames, loading: filmstripLoading } = useReplayFilmstrip(url, duration)
+  const { frames, loading: filmstripLoading } = useReplayFilmstrip(url, duration, mediaStartSec)
   const span = viewEnd - viewStart
 
   const clientXToTime = useCallback(
@@ -112,7 +113,7 @@ export function ReplayTimeline({
       const { start, end } = pendingRange.current
       setDrag(null)
       if (kind === 'in' || kind === 'out') {
-        setZoomAnchor({ start, end })
+        setZoomAnchor({ start, end, duration })
       }
       onRangeCommit(start, end)
     }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import * as Dialog from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
@@ -14,16 +14,13 @@ import { Settings2 } from 'lucide-react'
 export function SettingsDialog() {
   const m = useSettingsStore((s) => s.bufferDurationMinutes)
   const set = useSettingsStore((s) => s.setBufferDurationMinutes)
-  const [draft, setDraft] = useState(String(m))
-
-  useEffect(() => {
-    setDraft(String(m))
-  }, [m])
+  const [draft, setDraft] = useState<string | null>(null)
 
   const commitDraft = () => {
+    if (draft === null) return
     const n = Number(draft)
-    set(Number.isFinite(n) ? n : m)
-    setDraft(String(clampBufferDurationMinutes(Number.isFinite(n) ? n : m)))
+    set(clampBufferDurationMinutes(Number.isFinite(n) && draft.trim() !== '' ? n : m))
+    setDraft(null)
   }
 
   return (
@@ -56,7 +53,7 @@ export function SettingsDialog() {
                   className={opt === m ? undefined : 'border-white/10'}
                   onClick={() => {
                     set(opt)
-                    setDraft(String(opt))
+                    setDraft(null)
                   }}
                   aria-pressed={opt === m}
                 >
@@ -75,7 +72,7 @@ export function SettingsDialog() {
                 min={MIN_BUFFER_DURATION_MINUTES}
                 max={MAX_BUFFER_DURATION_MINUTES}
                 step={1}
-                value={draft}
+                value={draft ?? String(m)}
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={commitDraft}
                 onKeyDown={(e) => {

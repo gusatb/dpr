@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useMergedBufferObjectUrl } from '@/hooks/useVideoBuffer'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReplayTimeline } from '@/components/ReplayTimeline'
 import { VideoSurface } from '@/components/VideoSurface'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { exportBufferTimeRange } from '@/lib/ffmpeg/export-clip'
 import { approxBufferDurationSec } from '@/lib/buffer-math'
+import { buildPlayableWebm } from '@/lib/buffer-blob'
+import { probeMediaTimeline } from '@/lib/media-timeline'
 import { cn } from '@/lib/utils'
 import { Loader2, Pause, Play, Repeat } from 'lucide-react'
 import type { BufferChunk } from '@/hooks/types'
@@ -14,16 +15,34 @@ const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const
 
 type Props = {
   frozenChunks: Readonly<BufferChunk[]>
+  initSegment: Blob | null
   sourceMime: string
 }
 
 /**
  * Replay player: filmstrip trim bar (zoomed around the loop), speed, optional loop, and ffmpeg export.
+ * All UI times are relative to the first frame; the media timeline itself may start later than 0
+ * once the rolling buffer has trimmed its head.
  */
-export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
-  const url = useMergedBufferObjectUrl(frozenChunks, sourceMime)
+export function ReplayExportView({ frozenChunks, initSegment, sourceMime }: Props) {
+  const playable = useMemo(
+    () => buildPlayableWebm(frozenChunks, initSegment, sourceMime),
+    [frozenChunks, initSegment, sourceMime],
+  )
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!playable || playable.blob.size === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- object URL lifetime is tied to this effect
+      setUrl(null)
+      return
+    }
+    const u = URL.createObjectURL(playable.blob)
+    setUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [playable])
+
   const vRef = useRef<HTMLVideoElement | null>(null)
-  const [dur, setDur] = useState(0)
+  const [timeline, setTimeline] = useState<{ start: number; dur: number } | null>(null)
   const [start, setStart] = useState(0)
   const [end, setEnd] = useState(0)
   const prevR = useRef<[number, number]>([0, 0])
@@ -34,20 +53,53 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   const [err, setErr] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [log, setLog] = useState<string | null>(null)
-  const fallbackDur = approxBufferDurationSec(frozenChunks.length)
-  const sliderDur = Number.isFinite(dur) && dur > 0 ? dur : fallbackDur
+
+  const base = timeline?.start ?? 0
+  const sliderDur = timeline?.dur ?? 0
   const clampedStart = sliderDur > 0 ? Math.min(sliderDur, Math.max(0, start)) : 0
   const clampedEnd = sliderDur > 0 ? Math.min(sliderDur, Math.max(clampedStart, end > 0 ? end : sliderDur)) : 0
 
-  const onMeta = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
-    const d = e.currentTarget.duration
-    if (!Number.isFinite(d) || d <= 0) return
-    setDur(d)
-    setStart(0)
-    setEnd(d)
-    prevR.current = [0, d]
-    setCurrentTime(0)
-  }, [])
+  const setVideoTime = useCallback(
+    (rel: number) => {
+      const v = vRef.current
+      if (!v) return
+      v.currentTime = base + rel
+      setCurrentTime(rel)
+    },
+    [base],
+  )
+
+  const probeGen = useRef(0)
+  const onMeta = useCallback(
+    (e: React.SyntheticEvent<HTMLVideoElement>) => {
+      const v = e.currentTarget
+      const gen = ++probeGen.current
+      void probeMediaTimeline(v).then((t) => {
+        if (gen !== probeGen.current) return
+        const approxLen = approxBufferDurationSec(frozenChunks.length - (playable?.startIndex ?? 0))
+        let next = { start: 0, dur: approxLen }
+        if (t) {
+          // Chrome keeps the Cluster timecodes (first frame at `startTimeSec`) yet reports buffered from 0;
+          // other engines may rebase to 0. Pick whichever matches the recorded length.
+          const clusterStart = playable?.startTimeSec ?? 0
+          const notRebased = Math.abs(t.end - (clusterStart + approxLen)) < Math.abs(t.end - approxLen)
+          const start = notRebased ? Math.min(clusterStart, t.end) : t.start
+          next = { start, dur: t.end - start }
+        }
+        if (!(next.dur > 0)) {
+          setErr('Could not read the recorded video.')
+          return
+        }
+        setTimeline(next)
+        setStart(0)
+        setEnd(next.dur)
+        prevR.current = [0, next.dur]
+        setCurrentTime(0)
+        v.currentTime = next.start
+      })
+    },
+    [frozenChunks.length, playable],
+  )
 
   useEffect(() => {
     const v = vRef.current
@@ -56,12 +108,13 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
 
   useEffect(() => {
     const v = vRef.current
-    if (!v) return
+    if (!v || !timeline) return
     const onTime = () => {
-      setCurrentTime(v.currentTime)
-      if (playing && v.currentTime >= clampedEnd - 0.04) {
+      const rel = v.currentTime - base
+      setCurrentTime(rel)
+      if (playing && rel >= clampedEnd - 0.04) {
         if (loopEnabled) {
-          v.currentTime = clampedStart
+          v.currentTime = base + clampedStart
         } else {
           v.pause()
           setPlaying(false)
@@ -70,16 +123,16 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
     }
     v.addEventListener('timeupdate', onTime)
     return () => v.removeEventListener('timeupdate', onTime)
-  }, [playing, loopEnabled, clampedStart, clampedEnd, url])
+  }, [playing, loopEnabled, clampedStart, clampedEnd, url, base, timeline])
 
   useEffect(() => {
     const v = vRef.current
-    if (!v || playing) return
-    if (loopEnabled && (v.currentTime < clampedStart || v.currentTime > clampedEnd)) {
-      v.currentTime = clampedStart
-      setCurrentTime(clampedStart)
+    if (!v || playing || !timeline) return
+    const rel = v.currentTime - base
+    if (loopEnabled && (rel < clampedStart || rel > clampedEnd)) {
+      setVideoTime(clampedStart)
     }
-  }, [clampedStart, clampedEnd, loopEnabled, playing])
+  }, [clampedStart, clampedEnd, loopEnabled, playing, base, timeline, setVideoTime])
 
   const onRange = useCallback((s: number, t: number) => {
     setStart(s)
@@ -92,40 +145,33 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
       const rs = Math.min(sliderDur, Math.max(0, Math.min(s, t)))
       const re = Math.min(sliderDur, Math.max(0, Math.max(s, t)))
       const p = prevR.current
-      const v = vRef.current
-      if (v) {
-        const target = rs !== p[0] ? rs : re !== p[1] ? re : null
-        if (target !== null && Number.isFinite(target) && target >= 0) {
-          v.currentTime = target
-          setCurrentTime(target)
-        }
+      const target = rs !== p[0] ? rs : re !== p[1] ? re : null
+      if (target !== null && Number.isFinite(target) && target >= 0) {
+        setVideoTime(target)
       }
       prevR.current = [rs, re]
     },
-    [sliderDur],
+    [sliderDur, setVideoTime],
   )
 
-  const seek = useCallback((t: number) => {
-    const v = vRef.current
-    if (!v) return
-    const next = Math.max(0, Math.min(sliderDur, t))
-    v.currentTime = next
-    setCurrentTime(next)
-  }, [sliderDur])
+  const seek = useCallback(
+    (t: number) => {
+      setVideoTime(Math.max(0, Math.min(sliderDur, t)))
+    },
+    [sliderDur, setVideoTime],
+  )
 
   const togglePlay = () => {
     const v = vRef.current
-    if (!v) return
+    if (!v || !timeline) return
     if (playing) {
       v.pause()
       setPlaying(false)
       return
     }
-    if (loopEnabled) {
-      if (v.currentTime < clampedStart || v.currentTime >= clampedEnd - 0.05) {
-        v.currentTime = clampedStart
-        setCurrentTime(clampedStart)
-      }
+    const rel = v.currentTime - base
+    if (loopEnabled && (rel < clampedStart || rel >= clampedEnd - 0.05)) {
+      setVideoTime(clampedStart)
     }
     void v.play().then(() => setPlaying(true)).catch(() => {})
   }
@@ -133,8 +179,7 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   const cycleSpeed = () => {
     setPlaybackRate((r) => {
       const i = PLAYBACK_RATES.findIndex((x) => Math.abs(x - r) < 0.001)
-      const next = PLAYBACK_RATES[(Math.max(0, i) + 1) % PLAYBACK_RATES.length]!
-      return next
+      return PLAYBACK_RATES[(Math.max(0, i) + 1) % PLAYBACK_RATES.length]!
     })
   }
 
@@ -144,11 +189,18 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
     setLog('Loading ffmpeg…')
     setExporting(true)
     try {
-      const o = await exportBufferTimeRange(frozenChunks, clampedStart, clampedEnd, sourceMime, (m) => {
-        if (m.includes('Error') || m.includes('error')) {
-          setLog(m.slice(0, 120))
-        }
-      })
+      const o = await exportBufferTimeRange(
+        frozenChunks,
+        initSegment,
+        clampedStart,
+        clampedEnd,
+        sourceMime,
+        (m) => {
+          if (m.includes('Error') || m.includes('error')) {
+            setLog(m.slice(0, 120))
+          }
+        },
+      )
       const a = document.createElement('a')
       a.href = URL.createObjectURL(o.blob)
       a.download = o.filename
@@ -180,18 +232,21 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
       <div className="flex min-h-0 w-full max-w-[min(100%,96rem)] flex-1 flex-col items-center justify-center self-center">
         <div className="dpr-card aspect-video h-full w-full max-h-[min(calc(100svh-10rem),1080px)] overflow-hidden border-white/[0.08] bg-zinc-950/60">
           <VideoSurface
+            data-testid="replay-video"
             src={url}
             onLoadedMetadata={onMeta}
             controls={false}
+            autoPlay={false}
             className="h-full w-full"
             muted={false}
+            onPause={() => setPlaying(false)}
             onVideoEl={(el) => {
               vRef.current = el
             }}
           />
         </div>
       </div>
-      {sliderDur > 0 && (
+      {sliderDur > 0 ? (
         <div className="dpr-card mx-auto w-full max-w-4xl space-y-3 px-3 py-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <Label className="text-zinc-400">Loop range</Label>
@@ -202,6 +257,7 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
           </div>
           <ReplayTimeline
             url={url}
+            mediaStartSec={base}
             duration={sliderDur}
             rangeStart={clampedStart}
             rangeEnd={clampedEnd}
@@ -211,6 +267,12 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
             onSeek={seek}
           />
         </div>
+      ) : (
+        !err && (
+          <p className="flex items-center justify-center gap-2 text-xs text-zinc-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading recording…
+          </p>
+        )
       )}
       {err && (
         <p className="mx-auto max-w-xl rounded-xl border border-red-500/25 bg-red-950/40 px-4 py-3 text-center text-sm text-red-200/90">

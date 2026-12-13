@@ -1,9 +1,7 @@
 import { fetchFile } from '@ffmpeg/util'
 import type { BufferChunk } from '@/hooks/types'
-import { buildConcatenatedBuffer } from '@/lib/buffer-blob'
-import { timeRangeToChunkIndexRange } from '@/lib/buffer-math'
+import { buildPlayableWebm } from '@/lib/buffer-blob'
 import { getFFmpeg } from '@/lib/ffmpeg/loader'
-import { CHUNK_TIMESLICE_SEC } from '@/hooks/chunk-constants'
 
 const IN = 'in.webm'
 const OUT_MP4 = 'out.mp4'
@@ -13,13 +11,15 @@ export type ExportResult = { blob: Blob; filename: string; mime: string }
 
 /**
  * Exports a sub-range of the rolling / frozen buffer:
- * 1) Pick only the chunk rows that intersect the requested seconds — never the whole 5+ minutes unless selected.
- * 2) Build one smaller Blob; write into ffmpeg MEMFS; trim to exact [startSec, endSec] (relative to buffer t=0)
- *    so the cut matches the on-screen range slider, not just chunk edges.
+ * 1) Pick only the fragments between the Cluster at/before the start and the Cluster after the end, using
+ *    each fragment's parsed Cluster timecode — never the whole buffer unless selected.
+ * 2) Prefix the WebM init segment (the header fragment may have been trimmed), write into ffmpeg MEMFS,
+ *    and trim to exact [startSec, endSec] (relative to the first frame of the replay).
  * 3) Transcode to MP4 when the wasm build has x264; otherwise remux to WebM with -c copy.
  */
 export async function exportBufferTimeRange(
   allChunks: Readonly<BufferChunk[]>,
+  initSegment: Blob | null,
   rangeStartSec: number,
   rangeEndSec: number,
   sourceMime: string = 'video/webm',
@@ -34,19 +34,34 @@ export async function exportBufferTimeRange(
     throw new Error('Select a range longer than ~0.05s')
   }
 
-  const { start: i0, end: i1 } = timeRangeToChunkIndexRange(t0, t1, CHUNK_TIMESLICE_SEC, allChunks.length)
-  if (i1 < i0) {
-    throw new Error('No chunks mapped to the selection')
+  const whole = buildPlayableWebm(allChunks, initSegment, sourceMime)
+  if (!whole) {
+    throw new Error('Recording has no decodable header')
   }
-  const subset = allChunks.slice(i0, i1 + 1)
-  const pre = buildConcatenatedBuffer(subset, sourceMime)
-  if (pre.size === 0) {
+  const list = allChunks.slice(whole.startIndex)
+  const abs0 = whole.startTimeSec + t0
+  const abs1 = whole.startTimeSec + t1
+  const isCluster = (c: BufferChunk) => (c.clusterOffset ?? -1) >= 0 && c.clusterTimeSec !== undefined
+  let j = 0
+  for (let i = 0; i < list.length; i += 1) {
+    const c = list[i]!
+    if (isCluster(c) && c.clusterTimeSec! <= abs0) j = i
+  }
+  let k = list.length - 1
+  for (let i = j + 1; i < list.length; i += 1) {
+    const c = list[i]!
+    if (isCluster(c) && c.clusterTimeSec! > abs1) {
+      k = i
+      break
+    }
+  }
+  const sub = buildPlayableWebm(list.slice(j, k + 1), initSegment, sourceMime)
+  if (!sub || sub.blob.size === 0) {
     throw new Error('Empty concatenation for export')
   }
+  const pre = sub.blob
 
-  // How far [t0, t1] is into the aligned chunk band (seconds from the first *included* chunk).
-  const bandStartSec = i0 * CHUNK_TIMESLICE_SEC
-  const ss = Math.max(0, t0 - bandStartSec)
+  const ss = Math.max(0, abs0 - sub.startTimeSec)
   const dur = Math.max(0.1, t1 - t0)
 
   const ffmpeg = await getFFmpeg()

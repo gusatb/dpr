@@ -8,6 +8,7 @@ import type { BufferChunk } from '@/hooks/types'
 import { approxBufferDurationSec } from '@/lib/buffer-math'
 import { buildConcatenatedBuffer } from '@/lib/buffer-blob'
 import { trimToWindow } from '@/lib/trim-buffer-chunks'
+import { findFirstCluster, startsWithEbmlHeader } from '@/lib/webm-cluster'
 import { MseWebmPipeline, mseTypeFromRecorderMime } from '@/lib/mse/mseWebmPipeline'
 
 const MSE_SLOT_COUNT = 4
@@ -21,8 +22,11 @@ const preferredTypes = [
   'video/webm',
 ] as const
 
-function pickMimeType(): (typeof preferredTypes)[number] | string {
-  for (const t of preferredTypes) {
+const preferredVideoOnlyTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'] as const
+
+/** MSE rejects an init segment that lacks a track named in the SourceBuffer codecs, so match the stream. */
+function pickMimeType(hasAudio: boolean): string {
+  for (const t of hasAudio ? preferredTypes : preferredVideoOnlyTypes) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) {
       return t
     }
@@ -55,6 +59,8 @@ type UseVideoBufferResult = {
   reportMseMinCurrentTime: (sec: number) => void
   /** Ordered chunks (oldest at index 0, newest at end) — export/replay; parallel to the MSE append log. */
   chunks: BufferChunk[]
+  /** WebM header bytes (before the first Cluster); needed once the header chunk is trimmed away. */
+  initSegment: Blob | null
   bufferDurationSecApprox: number
   isInitializing: boolean
 }
@@ -88,40 +94,27 @@ export function useVideoBuffer(): UseVideoBufferResult {
   const [isInitializing, setIsInitializing] = useState(true)
   const [effectiveMime, setEffectiveMime] = useState('video/webm')
   const [mseVideoSrc, setMseVideoSrc] = useState<MseVideoSrcTuple>([null, null, null, null])
+  const [initSegment, setInitSegment] = useState<Blob | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const isPausedRef = useRef(false)
   const mimeTypeRef = useRef('video/webm')
+  const fragmentQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const haveInitRef = useRef(false)
+  const pausedAtRef = useRef<number | null>(null)
+  const pausedTotalMsRef = useRef(0)
+
+  /** Wall clock minus time spent paused, so the rolling window counts recorded time only. */
+  const recordingNow = useCallback(() => {
+    const now = performance.now()
+    const pausedFor = pausedAtRef.current != null ? now - pausedAtRef.current : 0
+    return now - pausedTotalMsRef.current - pausedFor
+  }, [])
 
   const stopAllTracks = useCallback((s: MediaStream | null) => {
     s?.getTracks().forEach((t) => t.stop())
   }, [])
-
-  const setRecordingPaused = useCallback(
-    (paused: boolean) => {
-      isPausedRef.current = paused
-      setIsPaused(paused)
-      const r = recorderRef.current
-      if (!r) return
-      if (typeof r.pause === 'function' && typeof r.resume === 'function') {
-        if (paused) {
-          r.pause()
-          stopMseGc()
-        } else {
-          r.resume()
-          startMseGc()
-        }
-      } else if (import.meta.env.DEV) {
-        console.warn('[useVideoBuffer] MediaRecorder pause/resume not available in this browser')
-      } else if (paused) {
-        stopMseGc()
-      } else {
-        startMseGc()
-      }
-    },
-    [setIsPaused, startMseGc, stopMseGc],
-  )
 
   const getMseLiveEdgeSec = useCallback(
     () => mseListRef.current[0]?.getLiveEdgeSec() ?? 0,
@@ -163,8 +156,36 @@ export function useVideoBuffer(): UseVideoBufferResult {
     }
   }, [])
 
+  const setRecordingPaused = useCallback(
+    (paused: boolean) => {
+      if (paused === isPausedRef.current) return
+      const now = performance.now()
+      if (paused) {
+        pausedAtRef.current = now
+      } else if (pausedAtRef.current != null) {
+        pausedTotalMsRef.current += now - pausedAtRef.current
+        pausedAtRef.current = null
+      }
+      isPausedRef.current = paused
+      setIsPaused(paused)
+      if (paused) stopMseGc()
+      else startMseGc()
+      const r = recorderRef.current
+      if (!r) return
+      if (typeof r.pause === 'function' && typeof r.resume === 'function') {
+        if (paused) r.pause()
+        else r.resume()
+      } else if (import.meta.env.DEV) {
+        console.warn('[useVideoBuffer] MediaRecorder pause/resume not available in this browser')
+      }
+    },
+    [startMseGc, stopMseGc],
+  )
+
   useEffect(() => {
     let cancelled = false
+    haveInitRef.current = false
+    setInitSegment(null)
     setIsInitializing(true)
     setMediaError(null)
 
@@ -181,7 +202,7 @@ export function useVideoBuffer(): UseVideoBufferResult {
         streamRef.current = s
         setLocalStream(s)
 
-        const mimeType = pickMimeType()
+        const mimeType = pickMimeType(s.getAudioTracks().length > 0)
         mimeTypeRef.current = mimeType
         setEffectiveMime(mimeType)
 
@@ -249,21 +270,39 @@ export function useVideoBuffer(): UseVideoBufferResult {
         const r = new MediaRecorder(s, { mimeType, videoBitsPerSecond: 2_500_000 as number })
         recorderRef.current = r
 
+        // Every fragment must be kept and processed in order: the WebM stream is one continuous file, and a
+        // dropped fragment (e.g. one flushed right after pause) corrupts the Cluster it falls in.
         r.addEventListener('dataavailable', (e: BlobEvent) => {
           if (!e.data || e.data.size === 0) return
-          if (isPausedRef.current) return
-          const now = performance.now()
-          const ch: BufferChunk = { id: `${baseId}-${nextChunkId()}`, blob: e.data, tReceived: now }
-          setChunks((prev) => {
-            const withNew = trimToWindow([...prev, ch], now, maxBufferMsRef.current)
-            return withNew
-          })
-          void (async () => {
-            const ab = await e.data.arrayBuffer()
-            for (const p of mseListRef.current) {
-              p.appendArrayBufferCopy(ab)
-            }
-          })()
+          const blob = e.data
+          const now = recordingNow()
+          fragmentQueueRef.current = fragmentQueueRef.current
+            .then(async () => {
+              const ab = await blob.arrayBuffer()
+              if (cancelled) return
+              const bytes = new Uint8Array(ab)
+              const hasHeader = !haveInitRef.current && startsWithEbmlHeader(bytes)
+              const cluster = findFirstCluster(bytes)
+              if (hasHeader) {
+                haveInitRef.current = true
+                setInitSegment(cluster ? blob.slice(0, cluster.offset) : blob)
+              }
+              const ch: BufferChunk = {
+                id: `${baseId}-${nextChunkId()}`,
+                blob,
+                tReceived: now,
+                hasHeader,
+                clusterOffset: cluster?.offset ?? -1,
+                clusterTimeSec: cluster?.timeSec,
+              }
+              setChunks((prev) => trimToWindow([...prev, ch], now, maxBufferMsRef.current))
+              for (const p of mseListRef.current) {
+                p.appendArrayBufferCopy(ab)
+              }
+            })
+            .catch((err) => {
+              if (import.meta.env.DEV) console.error('[useVideoBuffer] fragment', err)
+            })
         })
 
         r.addEventListener('error', (ev) => {
@@ -308,13 +347,13 @@ export function useVideoBuffer(): UseVideoBufferResult {
       setLocalStream(null)
       setIsRecording(false)
     }
-  }, [baseId, stopAllTracks, startMseGc])
+  }, [baseId, stopAllTracks, startMseGc, recordingNow])
 
   // When the user tightens the buffer window, evict (with revoke on optional chunk URLs).
   useEffect(() => {
     if (isPausedRef.current) return
-    setChunks((prev) => trimToWindow(prev, performance.now(), maxBufferMs))
-  }, [maxBufferMs])
+    setChunks((prev) => trimToWindow(prev, recordingNow(), maxBufferMs))
+  }, [maxBufferMs, recordingNow])
 
   const bufferDurationSecApprox = useMemo(
     () => approxBufferDurationSec(chunks.length),
@@ -333,6 +372,7 @@ export function useVideoBuffer(): UseVideoBufferResult {
     getMseBufferedStartSec,
     reportMseMinCurrentTime,
     chunks,
+    initSegment,
     bufferDurationSecApprox,
     isInitializing,
   }
