@@ -94,7 +94,7 @@ export function LiveGridCell({
           'pointer-events-none fixed left-0 top-0 h-[2px] w-[2px] overflow-hidden opacity-[0.02]',
         showInLayout &&
           layout === '1x2' &&
-          'flex w-full min-w-0 max-w-2xl flex-1 flex-col',
+          'flex min-h-0 min-w-0 w-full flex-1 flex-col',
         showInLayout &&
           layout === '2x2' &&
           'flex min-h-0 min-w-0 flex-1 flex-col sm:basis-1/2 sm:max-w-[50%] lg:max-w-none',
@@ -105,13 +105,29 @@ export function LiveGridCell({
         className={cn(
           'relative w-full min-h-0 overflow-hidden bg-zinc-950/90',
           showInLayout &&
-            'dpr-card flex-1 aspect-video max-h-[min(56svh,720px)] border-white/[0.08] bg-zinc-950/60',
+            layout === '1x2' &&
+            'dpr-card flex min-h-0 w-full flex-1 items-center justify-center border-white/[0.08] bg-zinc-950/60',
+          showInLayout &&
+            layout === '2x2' &&
+            'dpr-card flex min-h-0 w-full flex-1 items-center justify-center border-white/[0.08] bg-zinc-950/60',
           !showInLayout && 'h-full w-full',
         )}
-        style={showInLayout ? { aspectRatio: '16 / 9' } : undefined}
       >
-        {mseConsumerVideo}
-        {directStreamVideo}
+        <div
+          className={cn(
+            'relative min-h-0 w-full max-w-full overflow-hidden',
+            showInLayout && 'aspect-video',
+            showInLayout &&
+              layout === '1x2' &&
+              'max-h-[min(48svh,640px)] md:max-h-[min(calc(100svh-10rem),1080px)]',
+            showInLayout &&
+              layout === '2x2' &&
+              'h-full max-h-full',
+          )}
+        >
+          {mseConsumerVideo}
+          {directStreamVideo}
+        </div>
       </div>
       {showInLayout && (
         <div className="mt-2 w-full min-w-0 max-w-sm space-y-1">

@@ -175,9 +175,11 @@ export function LiveAnalysisView({
 
       <div
         className={cn(
-          'flex w-full min-h-0 flex-1 flex-col items-stretch justify-center gap-3',
-          liveLayout === '1x2' && 'md:flex-row md:items-stretch',
-          liveLayout === '2x2' && 'md:grid md:max-h-[min(100svh,1000px)] md:grid-cols-2 md:place-items-stretch',
+          'flex w-full min-h-0 flex-1 flex-col items-stretch gap-3',
+          liveLayout === '1x2' &&
+            'min-h-0 max-h-[min(calc(100svh-8rem),1200px)] justify-stretch md:flex-row md:items-stretch',
+          liveLayout === '2x2' &&
+            'justify-center md:grid md:max-h-[min(calc(100svh-8rem),1100px)] md:grid-cols-2 md:place-items-stretch',
         )}
       >
         {INDICES.map((i) => (

@@ -141,8 +141,8 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:p-4">
-      <div className="min-h-0 w-full max-w-6xl flex-1 self-center" style={{ aspectRatio: '16/9' }}>
-        <div className="dpr-card h-full w-full max-h-[min(78svh,900px)] overflow-hidden border-white/[0.08] bg-zinc-950/60">
+      <div className="flex min-h-0 w-full max-w-[min(100%,96rem)] flex-1 flex-col items-center justify-center self-center">
+        <div className="dpr-card aspect-video h-full w-full max-h-[min(calc(100svh-10rem),1080px)] overflow-hidden border-white/[0.08] bg-zinc-950/60">
           <VideoSurface
             src={url}
             onLoadedMetadata={onMeta}
