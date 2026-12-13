@@ -16,7 +16,6 @@ describe('LiveAnalysisView layout', () => {
         getMseLiveEdgeSec={() => 0}
         getMseBufferedStartSec={() => 0}
         reportMseMinCurrentTime={() => {}}
-        bufferDurationSecApprox={120}
       />,
     )
     expect(screen.getByLabelText('Layout')).toBeInTheDocument()

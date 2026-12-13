@@ -54,3 +54,22 @@ export function timelinePercentToTime(
   const p = Math.min(1, Math.max(0, percent / 100))
   return viewStart + p * span
 }
+
+/**
+ * Zoom follows `anchor` until release; while dragging trim, expand only if the live range exceeds the anchor view.
+ */
+export function activeTimelineView(
+  duration: number,
+  anchorStart: number,
+  anchorEnd: number,
+  liveStart: number,
+  liveEnd: number,
+  expandWhileSelecting: boolean,
+): { viewStart: number; viewEnd: number } {
+  const anchored = zoomedTimelineWindow(duration, anchorStart, anchorEnd)
+  if (!expandWhileSelecting) return anchored
+  if (liveStart < anchored.viewStart - 1e-6 || liveEnd > anchored.viewEnd + 1e-6) {
+    return zoomedTimelineWindow(duration, liveStart, liveEnd)
+  }
+  return anchored
+}

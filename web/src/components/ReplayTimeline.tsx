@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  activeTimelineView,
   timeToTimelinePercent,
   timelinePercentToTime,
-  zoomedTimelineWindow,
 } from '@/lib/replay-timeline-view'
 import { useReplayFilmstrip } from '@/hooks/useReplayFilmstrip'
 import { filmstripTilesForView } from '@/lib/replay-filmstrip'
@@ -33,14 +33,28 @@ export function ReplayTimeline({
   const trackRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragKind>(null)
   const pendingRange = useRef({ start: rangeStart, end: rangeEnd })
+  const [zoomAnchor, setZoomAnchor] = useState({ start: rangeStart, end: rangeEnd })
 
   useEffect(() => {
     pendingRange.current = { start: rangeStart, end: rangeEnd }
   }, [rangeStart, rangeEnd])
 
+  useEffect(() => {
+    setZoomAnchor({ start: rangeStart, end: rangeEnd })
+  }, [duration])
+
+  const selectingTrim = drag === 'in' || drag === 'out'
   const { viewStart, viewEnd } = useMemo(
-    () => zoomedTimelineWindow(duration, rangeStart, rangeEnd),
-    [duration, rangeStart, rangeEnd],
+    () =>
+      activeTimelineView(
+        duration,
+        zoomAnchor.start,
+        zoomAnchor.end,
+        rangeStart,
+        rangeEnd,
+        selectingTrim,
+      ),
+    [duration, rangeEnd, rangeStart, selectingTrim, zoomAnchor.end, zoomAnchor.start],
   )
 
   const { frames, loading: filmstripLoading } = useReplayFilmstrip(url, duration)
@@ -94,8 +108,12 @@ export function ReplayTimeline({
     }
 
     const onUp = () => {
-      setDrag(null)
+      const kind = drag
       const { start, end } = pendingRange.current
+      setDrag(null)
+      if (kind === 'in' || kind === 'out') {
+        setZoomAnchor({ start, end })
+      }
       onRangeCommit(start, end)
     }
 

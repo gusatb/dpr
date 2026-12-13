@@ -4,8 +4,9 @@ import { cn } from '@/lib/utils'
 import { LiveGridCell } from '@/components/LiveGridCell'
 import { Button } from '@/components/ui/button'
 import { Columns2, LayoutGrid, Square } from 'lucide-react'
-import { dvrOffsetFromUiDelay, mseSeekTimeFromDelay, UI_DVR_BASELINE_SEC } from '@/lib/buffer-math'
+import { dvrOffsetFromUiDelay, mseSeekTimeFromDelay } from '@/lib/buffer-math'
 import { isCellVisibleInLayout } from '@/lib/live-layout'
+import { useSettingsStore } from '@/store/settingsStore'
 import type { MseVideoSrcTuple } from '@/hooks/useVideoBuffer'
 
 const INDICES: (0 | 1 | 2 | 3)[] = [0, 1, 2, 3]
@@ -46,8 +47,6 @@ type Props = {
   getMseLiveEdgeSec: () => number
   getMseBufferedStartSec: () => number
   reportMseMinCurrentTime: (sec: number) => void
-  /** Approximate seconds currently in the rolling buffer (chunk count × timeslice). */
-  bufferDurationSecApprox: number
   /** When live UI is kept mounted but hidden (e.g. replay mode), mute every cell so audio is not doubled. */
   muteAllAudio?: boolean
 }
@@ -58,7 +57,6 @@ export function LiveAnalysisView({
   getMseLiveEdgeSec,
   getMseBufferedStartSec,
   reportMseMinCurrentTime,
-  bufferDurationSecApprox,
   muteAllAudio = false,
 }: Props) {
   const mseSlot0 = mseVideoSrc[0]
@@ -68,7 +66,8 @@ export function LiveAnalysisView({
 
   const liveLayout = useUiStore((s) => s.liveLayout)
   const setLiveLayout = useUiStore((s) => s.setLiveLayout)
-  const setCellDelay = useUiStore((s) => s.setCellDelay)
+  const bufferDurationMinutes = useSettingsStore((s) => s.bufferDurationMinutes)
+  const maxBufferDelaySec = bufferDurationMinutes * 60
   const cellDelays = useUiStore((s) => s.cellDelaysSec)
   const d0 = cellDelays[0] ?? 0
   const d1 = cellDelays[1] ?? 0
@@ -128,20 +127,6 @@ export function LiveAnalysisView({
     },
     [reportMseMinCurrentTime],
   )
-
-  const mseBufferedSpan = Math.max(0, getMseLiveEdgeSec() - getMseBufferedStartSec())
-  const delayCapSec =
-    mseBufferedSpan > 0.1
-      ? Math.min(bufferDurationSecApprox, mseBufferedSpan + UI_DVR_BASELINE_SEC)
-      : bufferDurationSecApprox
-  const maxDelaySec = Math.floor(Math.max(0, delayCapSec) * 2) / 2
-
-  useEffect(() => {
-    const delays = useUiStore.getState().cellDelaysSec
-    delays.forEach((d, i) => {
-      if (d > maxDelaySec) setCellDelay(i as 0 | 1 | 2 | 3, maxDelaySec, maxDelaySec)
-    })
-  }, [maxDelaySec, setCellDelay])
 
   const visible = (i: 0 | 1 | 2 | 3) => isCellVisibleInLayout(i, liveLayout)
 
@@ -229,7 +214,7 @@ export function LiveAnalysisView({
             forceMuteAudio={muteAllAudio}
             onPlayhead={onPlayhead}
             layout={liveLayout as LiveLayout}
-            maxDelaySec={maxDelaySec}
+            maxBufferDelaySec={maxBufferDelaySec}
           />
         ))}
       </div>

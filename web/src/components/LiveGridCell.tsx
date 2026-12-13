@@ -20,7 +20,8 @@ type Cell = {
   /** When true, both surfaces stay muted (hidden keep-alive live tree). */
   forceMuteAudio?: boolean
   onPlayhead: (i: 0 | 1 | 2 | 3, sec: number) => void
-  maxDelaySec: number
+  /** Configured rolling-buffer cap from settings (minutes × 60), not the current fill level. */
+  maxBufferDelaySec: number
 }
 
 /**
@@ -38,7 +39,7 @@ export function LiveGridCell({
   audioUnmuted,
   forceMuteAudio = false,
   onPlayhead,
-  maxDelaySec,
+  maxBufferDelaySec,
 }: Cell) {
   const cellDelaysSec = useUiStore((s) => s.cellDelaysSec)
   const delaySec = cellDelaysSec[index] ?? 0
@@ -145,23 +146,23 @@ export function LiveGridCell({
                 type="number"
                 className="dpr-input h-9 w-28 min-w-0 px-3 text-right text-sm tabular-nums"
                 min={0}
-                max={maxDelaySec}
+                max={maxBufferDelaySec}
                 step={DELAY_STEP}
                 value={delaySec}
                 onChange={(e) => {
                   if (e.target.value === '') return
                   const raw = e.target.valueAsNumber
-                  if (Number.isFinite(raw)) setDelay(index, raw, maxDelaySec)
+                  if (Number.isFinite(raw)) setDelay(index, raw, maxBufferDelaySec)
                 }}
                 onBlur={(e) => {
                   const raw = e.target.valueAsNumber
-                  if (Number.isFinite(raw)) setDelay(index, raw, maxDelaySec)
+                  if (Number.isFinite(raw)) setDelay(index, raw, maxBufferDelaySec)
                 }}
                 inputMode="decimal"
-                aria-label={`Delay in seconds, cell ${index + 1}, max ${maxDelaySec}`}
+                aria-label={`Delay in seconds, cell ${index + 1}, max buffer ${maxBufferDelaySec}`}
               />
-              <span className="shrink-0 text-zinc-500" title={`Max ${maxDelaySec}s`}>
-                / {maxDelaySec}s
+              <span className="shrink-0 text-zinc-500" title={`Buffer max ${maxBufferDelaySec}s`}>
+                / {maxBufferDelaySec}s
               </span>
             </div>
           </div>

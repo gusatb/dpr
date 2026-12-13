@@ -57,6 +57,10 @@ export function mseSeekTimeFromDelay(
 ) {
   if (!Number.isFinite(liveEdgeSec) || liveEdgeSec <= 0) return 0
   const d = Math.max(0, delaySec)
+  const available = Math.max(0, liveEdgeSec - bufferStartSec)
+  if (d > available + 1e-6) {
+    return bufferStartSec
+  }
   const t = liveEdgeSec - d
   return Math.max(bufferStartSec, Math.min(t, liveEdgeSec - 1e-4))
 }

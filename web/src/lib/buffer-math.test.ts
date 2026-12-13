@@ -61,4 +61,8 @@ describe('mseSeekTimeFromDelay', () => {
   it('does not go before bufferStart', () => {
     expect(mseSeekTimeFromDelay(20, 15, 8)).toBe(8)
   })
+
+  it('holds the oldest frame when delay exceeds buffered span', () => {
+    expect(mseSeekTimeFromDelay(12, 50, 9)).toBe(9)
+  })
 })

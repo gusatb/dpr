@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activeTimelineView,
   timeToTimelinePercent,
   timelinePercentToTime,
   zoomedTimelineWindow,
@@ -17,6 +18,20 @@ describe('zoomedTimelineWindow', () => {
     const w = zoomedTimelineWindow(30, 0.5, 29)
     expect(w.viewStart).toBe(0)
     expect(w.viewEnd).toBe(30)
+  })
+})
+
+describe('activeTimelineView', () => {
+  it('keeps the anchor zoom while trimming inward', () => {
+    const anchored = zoomedTimelineWindow(60, 10, 14)
+    const live = activeTimelineView(60, 10, 14, 11, 13, true)
+    expect(live.viewStart).toBe(anchored.viewStart)
+    expect(live.viewEnd).toBe(anchored.viewEnd)
+  })
+
+  it('expands when the selection grows past the anchor view', () => {
+    const live = activeTimelineView(60, 10, 14, 6, 14, true)
+    expect(live.viewStart).toBeLessThan(10)
   })
 })
 
