@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMergedBufferObjectUrl } from '@/hooks/useVideoBuffer'
-import { RangeSlider } from '@/components/ui/slider'
+import { ReplayTimeline } from '@/components/ReplayTimeline'
 import { VideoSurface } from '@/components/VideoSurface'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { exportBufferTimeRange } from '@/lib/ffmpeg/export-clip'
 import { approxBufferDurationSec } from '@/lib/buffer-math'
-import { Loader2 } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { Loader2, Pause, Play, Repeat } from 'lucide-react'
 import type { BufferChunk } from '@/hooks/types'
+
+const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const
 
 type Props = {
   frozenChunks: Readonly<BufferChunk[]>
@@ -15,8 +18,7 @@ type Props = {
 }
 
 /**
- * One large video driven by a blob URL, dual-thumb trim, loop play inside [in,out], and ffmpeg export
- * of only the blob subset that matches the time range.
+ * Replay player: filmstrip trim bar (zoomed around the loop), speed, optional loop, and ffmpeg export.
  */
 export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   const url = useMergedBufferObjectUrl(frozenChunks, sourceMime)
@@ -26,6 +28,9 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
   const [end, setEnd] = useState(0)
   const prevR = useRef<[number, number]>([0, 0])
   const [playing, setPlaying] = useState(false)
+  const [loopEnabled, setLoopEnabled] = useState(true)
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [currentTime, setCurrentTime] = useState(0)
   const [err, setErr] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [log, setLog] = useState<string | null>(null)
@@ -41,48 +46,71 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
     setStart(0)
     setEnd(d)
     prevR.current = [0, d]
+    setCurrentTime(0)
   }, [])
 
   useEffect(() => {
     const v = vRef.current
-    if (!v || !playing) return
-    const tick = () => {
-      if (v.currentTime >= clampedEnd - 0.04) {
-        v.currentTime = clampedStart
+    if (v) v.playbackRate = playbackRate
+  }, [playbackRate, url])
+
+  useEffect(() => {
+    const v = vRef.current
+    if (!v) return
+    const onTime = () => {
+      setCurrentTime(v.currentTime)
+      if (playing && v.currentTime >= clampedEnd - 0.04) {
+        if (loopEnabled) {
+          v.currentTime = clampedStart
+        } else {
+          v.pause()
+          setPlaying(false)
+        }
       }
     }
-    v.addEventListener('timeupdate', tick)
-    return () => v.removeEventListener('timeupdate', tick)
-  }, [playing, clampedStart, clampedEnd, url])
+    v.addEventListener('timeupdate', onTime)
+    return () => v.removeEventListener('timeupdate', onTime)
+  }, [playing, loopEnabled, clampedStart, clampedEnd, url])
 
-  const onRange = useCallback(
-    (n: number[]) => {
-      const a = n[0]
-      const b = n[1]
-      if (!Number.isFinite(a) || !Number.isFinite(b)) return
-      const s = Math.min(a, b)
-      const t = Math.max(a, b)
-      setStart(s)
-      setEnd(t)
+  useEffect(() => {
+    const v = vRef.current
+    if (!v || playing) return
+    if (loopEnabled && (v.currentTime < clampedStart || v.currentTime > clampedEnd)) {
+      v.currentTime = clampedStart
+      setCurrentTime(clampedStart)
+    }
+  }, [clampedStart, clampedEnd, loopEnabled, playing])
+
+  const onRange = useCallback((s: number, t: number) => {
+    setStart(s)
+    setEnd(t)
+  }, [])
+
+  const onRangeCommit = useCallback(
+    (s: number, t: number) => {
+      if (!Number.isFinite(sliderDur) || sliderDur <= 0) return
+      const rs = Math.min(sliderDur, Math.max(0, Math.min(s, t)))
+      const re = Math.min(sliderDur, Math.max(0, Math.max(s, t)))
+      const p = prevR.current
+      const v = vRef.current
+      if (v) {
+        const target = rs !== p[0] ? rs : re !== p[1] ? re : null
+        if (target !== null && Number.isFinite(target) && target >= 0) {
+          v.currentTime = target
+          setCurrentTime(target)
+        }
+      }
+      prevR.current = [rs, re]
     },
-    [setStart, setEnd],
+    [sliderDur],
   )
 
-  const onRangeCommit = useCallback((n: number[]) => {
-    const a = n[0]
-    const b = n[1]
-    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(sliderDur) || sliderDur <= 0) return
-    const s = Math.min(sliderDur, Math.max(0, Math.min(a, b)))
-    const t = Math.min(sliderDur, Math.max(0, Math.max(a, b)))
-    const p = prevR.current
+  const seek = useCallback((t: number) => {
     const v = vRef.current
-    if (v) {
-      const target = s !== p[0] ? s : t !== p[1] ? t : null
-      if (target !== null && Number.isFinite(target) && target >= 0) {
-        v.currentTime = target
-      }
-    }
-    prevR.current = [s, t]
+    if (!v) return
+    const next = Math.max(0, Math.min(sliderDur, t))
+    v.currentTime = next
+    setCurrentTime(next)
   }, [sliderDur])
 
   const togglePlay = () => {
@@ -93,13 +121,21 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
       setPlaying(false)
       return
     }
-    if (Number.isFinite(clampedStart) && clampedStart >= 0) v.currentTime = clampedStart
-    const p = v.play()
-    if (p && typeof p.then === 'function') {
-      p.then(() => setPlaying(true)).catch(() => {})
-    } else {
-      setPlaying(true)
+    if (loopEnabled) {
+      if (v.currentTime < clampedStart || v.currentTime >= clampedEnd - 0.05) {
+        v.currentTime = clampedStart
+        setCurrentTime(clampedStart)
+      }
     }
+    void v.play().then(() => setPlaying(true)).catch(() => {})
+  }
+
+  const cycleSpeed = () => {
+    setPlaybackRate((r) => {
+      const i = PLAYBACK_RATES.findIndex((x) => Math.abs(x - r) < 0.001)
+      const next = PLAYBACK_RATES[(Math.max(0, i) + 1) % PLAYBACK_RATES.length]!
+      return next
+    })
   }
 
   const save = async () => {
@@ -156,22 +192,23 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
         </div>
       </div>
       {sliderDur > 0 && (
-        <div className="dpr-card mx-auto w-full max-w-xl space-y-3 px-4 py-4 sm:px-5">
+        <div className="dpr-card mx-auto w-full max-w-4xl space-y-3 px-3 py-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <Label className="text-zinc-400">Trim range</Label>
+            <Label className="text-zinc-400">Loop range</Label>
             <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-              {clampedStart.toFixed(2)}s – {clampedEnd.toFixed(2)}s · Δ {(clampedEnd - clampedStart).toFixed(2)}s
+              {clampedStart.toFixed(2)}s – {clampedEnd.toFixed(2)}s · Δ {(clampedEnd - clampedStart).toFixed(2)}s ·
+              playhead {currentTime.toFixed(2)}s
             </span>
           </div>
-          <RangeSlider
-            className="py-1.5"
-            min={0}
-            max={sliderDur}
-            step={0.05}
-            value={[clampedStart, clampedEnd]}
-            onValueChange={onRange}
-            onValueCommit={onRangeCommit}
-            aria-label="In and out points"
+          <ReplayTimeline
+            url={url}
+            duration={sliderDur}
+            rangeStart={clampedStart}
+            rangeEnd={clampedEnd}
+            currentTime={currentTime}
+            onRangeChange={onRange}
+            onRangeCommit={onRangeCommit}
+            onSeek={seek}
           />
         </div>
       )}
@@ -185,11 +222,39 @@ export function ReplayExportView({ frozenChunks, sourceMime }: Props) {
         <Button
           type="button"
           variant="muted"
-          className="min-w-[8.5rem] border border-white/5"
+          className="min-w-[2.75rem] border border-white/5 px-3"
           onClick={togglePlay}
           disabled={sliderDur <= 0 || exporting}
+          aria-label={playing ? 'Pause' : 'Play'}
         >
-          {playing ? 'Pause' : 'Play range'}
+          {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+        </Button>
+        <Button
+          type="button"
+          variant="muted"
+          className={cn(
+            'min-w-[3.5rem] border border-white/5 font-mono text-xs tabular-nums',
+            playbackRate !== 1 && 'text-emerald-300',
+          )}
+          onClick={cycleSpeed}
+          disabled={exporting}
+          aria-label={`Playback speed ${playbackRate}x`}
+        >
+          {playbackRate}×
+        </Button>
+        <Button
+          type="button"
+          variant="muted"
+          className={cn(
+            'min-w-[2.75rem] border border-white/5',
+            loopEnabled && 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-400/30',
+          )}
+          onClick={() => setLoopEnabled((v) => !v)}
+          disabled={exporting}
+          aria-pressed={loopEnabled}
+          aria-label={loopEnabled ? 'Loop enabled' : 'Loop disabled'}
+        >
+          <Repeat className="h-4 w-4" />
         </Button>
         <Button
           type="button"
