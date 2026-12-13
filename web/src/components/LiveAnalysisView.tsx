@@ -96,13 +96,27 @@ export function LiveAnalysisView({
   }, [])
 
   useLayoutEffect(() => {
+    if (muteAllAudio) return
     snapAllMseVideos(mseVideoElsRef.current, [d0, d1, d2, d3], getMseLiveEdgeSec, getMseBufferedStartSec, {
       force: true,
       driftThreshold: 0,
     })
-  }, [d0, d1, d2, d3, mseSlot0, mseSlot1, mseSlot2, mseSlot3, getMseLiveEdgeSec, getMseBufferedStartSec])
+  }, [
+    d0,
+    d1,
+    d2,
+    d3,
+    muteAllAudio,
+    mseSlot0,
+    mseSlot1,
+    mseSlot2,
+    mseSlot3,
+    getMseLiveEdgeSec,
+    getMseBufferedStartSec,
+  ])
 
   useLayoutEffect(() => {
+    if (muteAllAudio) return
     const id = window.setInterval(() => {
       snapAllMseVideos(
         mseVideoElsRef.current,
@@ -113,10 +127,11 @@ export function LiveAnalysisView({
       )
     }, MSE_SYNC_INTERVAL_MS)
     return () => window.clearInterval(id)
-  }, [getMseLiveEdgeSec, getMseBufferedStartSec])
+  }, [getMseLiveEdgeSec, getMseBufferedStartSec, muteAllAudio])
 
   const onPlayhead = useCallback(
     (i: 0 | 1 | 2 | 3, sec: number) => {
+      if (muteAllAudio) return
       if (!Number.isFinite(sec) || sec < 0) return
       const p = phRef.current
       p[i] = sec
@@ -125,7 +140,7 @@ export function LiveAnalysisView({
         reportMseMinCurrentTime(m)
       }
     },
-    [reportMseMinCurrentTime],
+    [muteAllAudio, reportMseMinCurrentTime],
   )
 
   const visible = (i: 0 | 1 | 2 | 3) => isCellVisibleInLayout(i, liveLayout)
