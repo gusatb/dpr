@@ -107,14 +107,20 @@ export function useVideoBuffer(): UseVideoBufferResult {
       if (typeof r.pause === 'function' && typeof r.resume === 'function') {
         if (paused) {
           r.pause()
+          stopMseGc()
         } else {
           r.resume()
+          startMseGc()
         }
       } else if (import.meta.env.DEV) {
         console.warn('[useVideoBuffer] MediaRecorder pause/resume not available in this browser')
+      } else if (paused) {
+        stopMseGc()
+      } else {
+        startMseGc()
       }
     },
-    [setIsPaused],
+    [setIsPaused, startMseGc, stopMseGc],
   )
 
   const getMseLiveEdgeSec = useCallback(
@@ -130,6 +136,31 @@ export function useVideoBuffer(): UseVideoBufferResult {
   const reportMseMinCurrentTime = useCallback((sec: number) => {
     if (!Number.isFinite(sec) || sec < 0) return
     minMsePlaybackTimeRef.current = sec
+  }, [])
+
+  const getGcNotBeforeSec = useCallback(() => {
+    const m = minMsePlaybackTimeRef.current
+    const head = mseListRef.current[0]
+    if (!head) return 1e3
+    if (!Number.isFinite(m) || m > 1e9) {
+      return head.getLiveEdgeSec() + 1000
+    }
+    return Math.max(0, m - 0.25)
+  }, [])
+
+  const startMseGc = useCallback(() => {
+    for (const p of mseListRef.current) {
+      p.startGc(
+        () => bufferDurationMinRef.current * 60,
+        getGcNotBeforeSec,
+      )
+    }
+  }, [getGcNotBeforeSec])
+
+  const stopMseGc = useCallback(() => {
+    for (const p of mseListRef.current) {
+      p.stopGc()
+    }
   }, [])
 
   useEffect(() => {
@@ -213,21 +244,7 @@ export function useVideoBuffer(): UseVideoBufferResult {
           return
         }
         minMsePlaybackTimeRef.current = Number.POSITIVE_INFINITY
-        const makeGcNotBefore = () => {
-          const m = minMsePlaybackTimeRef.current
-          const head = mseListRef.current[0]
-          if (!head) return 1e3
-          if (!Number.isFinite(m) || m > 1e9) {
-            return head.getLiveEdgeSec() + 1000
-          }
-          return Math.max(0, m - 0.25)
-        }
-        for (const p of msePipelines) {
-          p.startGc(
-            () => bufferDurationMinRef.current * 60,
-            makeGcNotBefore,
-          )
-        }
+        startMseGc()
 
         const r = new MediaRecorder(s, { mimeType, videoBitsPerSecond: 2_500_000 as number })
         recorderRef.current = r
@@ -291,10 +308,11 @@ export function useVideoBuffer(): UseVideoBufferResult {
       setLocalStream(null)
       setIsRecording(false)
     }
-  }, [baseId, stopAllTracks])
+  }, [baseId, stopAllTracks, startMseGc])
 
   // When the user tightens the buffer window, evict (with revoke on optional chunk URLs).
   useEffect(() => {
+    if (isPausedRef.current) return
     setChunks((prev) => trimToWindow(prev, performance.now(), maxBufferMs))
   }, [maxBufferMs])
 

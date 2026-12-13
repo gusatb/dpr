@@ -12,7 +12,7 @@ import type { BufferChunk } from '@/hooks/types'
 /**
  * Coordinates the two “modes”:
  * - **Live** — four `MediaSource` decoders; delay = per-cell `currentTime` at `liveEdge − D`. Chunks are still kept for export.
- * - **Replay** — `MediaRecorder` paused, chunks frozen; replay UI reads from a snapshot, not a growing list.
+ * - **Replay** — recording paused first, then a chunk snapshot; MSE GC and rolling trim stay off until Live resumes.
  *   Live MSE `<video>` trees stay mounted (off-screen) in replay so MediaSource blob URLs stay valid.
  */
 export default function App() {
@@ -24,13 +24,13 @@ export default function App() {
 
   const goLive = () => {
     setSnap(null)
-    buffer.setRecordingPaused(false)
     setAppMode('live')
+    buffer.setRecordingPaused(false)
   }
 
   const goReplay = () => {
-    setSnap([...buffer.chunks])
     buffer.setRecordingPaused(true)
+    setSnap([...buffer.chunks])
     setReplayKey((k) => k + 1)
     setAppMode('replay')
   }
