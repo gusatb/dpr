@@ -50,8 +50,10 @@ class VideoBufferManager:
 
     def append(self, frame: np.ndarray) -> None:
         """Append a new frame (copy stored so caller may reuse buffers)."""
+        # ascontiguousarray aliases already contiguous capture buffers.
+        owned_frame = frame.copy(order="C")
         with self._lock:
-            self._frames.append(np.ascontiguousarray(frame))
+            self._frames.append(owned_frame)
 
     def __len__(self) -> int:
         with self._lock:

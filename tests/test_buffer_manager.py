@@ -1,7 +1,6 @@
 """Unit tests for VideoBufferManager (no GUI)."""
 
 import numpy as np
-import pytest
 
 from dpr.buffer_manager import VideoBufferManager
 
@@ -74,3 +73,16 @@ def test_empty_buffer_returns_none():
     buf = VideoBufferManager()
     assert buf.get_frame_by_delay_seconds(0.0) is None
     assert buf.get_frame_at_index(0) is None
+
+
+def test_reused_capture_array_cannot_rewrite_replay_history():
+    buf = VideoBufferManager(max_frames=3, fps=30.0)
+    capture = np.zeros((2, 2, 3), dtype=np.uint8)
+    buf.append(capture)
+    capture.fill(12)
+    buf.append(capture)
+    capture.fill(99)
+
+    frames = buf.snapshot_ordered_oldest_to_newest()
+    assert [int(frame[0, 0, 0]) for frame in frames] == [0, 12]
+    assert all(frame.flags.c_contiguous for frame in frames)
